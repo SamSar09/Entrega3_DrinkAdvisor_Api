@@ -1,0 +1,105 @@
+{
+    "bsonType": "object",
+    "required": [
+        "id_viaje",
+        "documento_conductor",
+        "nombre_conductor",
+        "universidad_conductor",
+        "zona_origen",
+        "documento_pasajero",
+        "nombre_pasajero",
+        "calificacion",
+        "comentario",
+        "fecha_creacion",
+        "estado"
+    ],
+    "properties": {
+        "id_viaje": {
+            "bsonType": "string",
+            "description": "Debe ser un string válido"
+        },
+        "documento_conductor": {
+            "bsonType": ["int", "long"],
+            "description": "Debe ser un número válido"
+        },
+        "nombre_conductor": {
+            "bsonType": "string",
+            "description": "Debe ser un string válido"
+        },
+        "universidad_conductor": {
+            "bsonType": "string",
+            "description": "Debe ser un string válido"
+        },
+        "zona_origen": {
+            "bsonType": "string",
+            "description": "Debe ser un string válido"
+        },
+        "documento_pasajero": {
+            "bsonType": ["int", "long"],
+            "description": "Debe ser un número válido"
+        },
+        "nombre_pasajero": {
+            "bsonType": "string",
+            "description": "Debe ser un string válido"
+        },
+        "calificacion": {
+            "bsonType": "int",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "Debe ser un entero entre 1 y 5"
+        },
+        "comentario": {
+            "bsonType": "string",
+            "description": "Debe ser un string válido"
+        },
+        "fecha_creacion": {
+            "bsonType": "date",
+            "description": "Debe ser una fecha válida"
+        },
+        "fecha_edicion": {
+            "bsonType": ["date", "null"],
+            "description": "Debe ser una fecha válida o null si no ha sido editada"
+        },
+        "estado": {
+            "enum": ["publicada", "destacada", "eliminada"],
+            "description": "'estado' debe ser uno de los siguientes valores: 'publicada', 'destacada', 'eliminada'"
+        },
+        "eliminada_por": {
+            "enum": ["conductor", "pasajero", null],
+            "description": "'eliminada_por' debe ser uno de los siguientes valores: 'conductor', 'pasajero', null"
+        },
+        "fecha_eliminacion": {
+            "bsonType": ["date", "null"],
+            "description": "Debe ser una fecha válida o null si no ha sido eliminada"
+        },
+        "utilidad": {
+            "bsonType": "int",
+            "minimum": 0,
+            "description": "Debe ser un entero mayor o igual a 0"
+        },
+        "respuesta":{
+            "bsonType": ["object", "null"],
+            "description": "Debe ser un objeto válido o null si no hay respuesta",
+            "required":[
+                "texto",
+                "fecha"
+            ],
+            "properties":{
+                "texto":{
+                    "bsonType":"string",
+                    "description":"Debe ser un string válido"
+                },
+                "fecha":{
+                    "bsonType":"date",
+                    "description":"Debe ser una fecha válida"
+                },
+                "fecha_edicion":{
+                    "bsonType":["date","null"],
+                    "description":"Debe ser una fecha válida o null si no ha sido editada"
+                }
+            }
+
+        }
+
+    }
+}
