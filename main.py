@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 
 from bson import ObjectId
@@ -300,3 +300,263 @@ def historial_resenas_conductor(
         criterio = [("fecha_creacion", sentido)]
     cursor = resenas.find({"documento_conductor": documento}).sort(criterio)
     return {"items": [resena_json(d) for d in cursor]}
+
+
+VISIBLES_CONSULTA = ["publicada", "destacada"]
+TIENE_RESPUESTA = {"$cond": [{"$ne": [{"$ifNull": ["$respuesta", None]}, None]}, 1, 0]}
+
+
+def inicio_dia(valor: date) -> datetime:
+    return datetime(valor.year, valor.month, valor.day, 5, 0, 0, tzinfo=timezone.utc)
+
+
+def rango(desde: Optional[date], hasta: Optional[date]):
+    d = inicio_dia(desde) if desde else datetime(2000, 1, 1, tzinfo=timezone.utc)
+    h = inicio_dia(hasta) + timedelta(days=1) if hasta else datetime(2100, 1, 1, tzinfo=timezone.utc)
+    return d, h
+
+
+@app.get("/consultas/top-conductores")
+def rfc1_top_conductores(desde: Optional[date] = None, hasta: Optional[date] = None, zona: Optional[str] = None):
+    d, h = rango(desde, hasta)
+    filtro = {"fecha_creacion": {"$gte": d, "$lt": h}, "estado": {"$in": VISIBLES_CONSULTA}}
+    if zona:
+        filtro["zona_origen"] = zona
+    pipeline = [
+        {"$match": filtro},
+        {"$group": {
+            "_id": {
+                "documento_conductor": "$documento_conductor",
+                "nombre_conductor": "$nombre_conductor",
+                "universidad_conductor": "$universidad_conductor",
+                "zona_origen": "$zona_origen",
+            },
+            "promedio_calificacion": {"$avg": "$calificacion"},
+            "total_resenas": {"$sum": 1},
+            "viajes_con_resena": {"$addToSet": "$id_viaje"},
+        }},
+        {"$project": {
+            "_id": 0,
+            "documento_conductor": "$_id.documento_conductor",
+            "nombre_conductor": "$_id.nombre_conductor",
+            "universidad_conductor": "$_id.universidad_conductor",
+            "zona_origen": "$_id.zona_origen",
+            "promedio_calificacion": {"$round": ["$promedio_calificacion", 2]},
+            "total_resenas": 1,
+            "viajes_completados_observados": {"$size": "$viajes_con_resena"},
+        }},
+        {"$sort": {"promedio_calificacion": -1, "total_resenas": -1}},
+        {"$limit": 10},
+    ]
+    items = list(resenas.aggregate(pipeline))
+    for i, x in enumerate(items, start=1):
+        x["posicion"] = i
+    return {"items": items}
+
+
+@app.get("/consultas/evolucion/{conductor}")
+def rfc2_evolucion(conductor: int, anio: int = Query(..., ge=2000, le=2100)):
+    d = inicio_dia(date(anio, 1, 1))
+    h = inicio_dia(date(anio + 1, 1, 1))
+    pipeline = [
+        {"$match": {
+            "documento_conductor": conductor,
+            "fecha_creacion": {"$gte": d, "$lt": h},
+            "estado": {"$in": VISIBLES_CONSULTA},
+        }},
+        {"$group": {
+            "_id": {"$dateToString": {"format": "%Y-%m", "date": "$fecha_creacion", "timezone": "America/Bogota"}},
+            "promedio_calificacion": {"$avg": "$calificacion"},
+            "total_resenas": {"$sum": 1},
+        }},
+        {"$project": {
+            "_id": 0,
+            "mes": "$_id",
+            "promedio_calificacion": {"$round": ["$promedio_calificacion", 2]},
+            "total_resenas": 1,
+        }},
+        {"$sort": {"mes": 1}},
+    ]
+    return {"items": list(resenas.aggregate(pipeline))}
+
+
+@app.get("/consultas/universidad")
+def rfc3_universidad(universidad: str = Query(..., min_length=1)):
+    pipeline = [
+        {"$match": {"estado": {"$in": VISIBLES_CONSULTA}}},
+        {"$facet": {
+            "conductores": [
+                {"$match": {"universidad_conductor": universidad}},
+                {"$group": {
+                    "_id": {
+                        "documento_conductor": "$documento_conductor",
+                        "nombre_conductor": "$nombre_conductor",
+                        "universidad_conductor": "$universidad_conductor",
+                        "zona_origen": "$zona_origen",
+                    },
+                    "suma_calificaciones": {"$sum": "$calificacion"},
+                    "total_resenas": {"$sum": 1},
+                    "total_respuestas": {"$sum": TIENE_RESPUESTA},
+                }},
+            ],
+            "zonas": [
+                {"$group": {"_id": "$zona_origen", "promedio_zonal": {"$avg": "$calificacion"}}},
+                {"$project": {"_id": 0, "zona_origen": "$_id", "promedio_zonal": 1}},
+            ],
+        }},
+        {"$unwind": "$conductores"},
+        {"$set": {
+            "zona_encontrada": {"$arrayElemAt": [
+                {"$filter": {
+                    "input": "$zonas",
+                    "as": "z",
+                    "cond": {"$eq": ["$$z.zona_origen", "$conductores._id.zona_origen"]},
+                }},
+                0,
+            ]},
+        }},
+        {"$set": {
+            "promedio_calificacion": {"$divide": ["$conductores.suma_calificaciones", "$conductores.total_resenas"]},
+            "porcentaje_respuesta": {"$multiply": [
+                {"$divide": ["$conductores.total_respuestas", "$conductores.total_resenas"]}, 100,
+            ]},
+        }},
+        {"$project": {
+            "_id": 0,
+            "documento_conductor": "$conductores._id.documento_conductor",
+            "nombre_conductor": "$conductores._id.nombre_conductor",
+            "universidad_conductor": "$conductores._id.universidad_conductor",
+            "zona_origen": "$conductores._id.zona_origen",
+            "promedio_calificacion": {"$round": ["$promedio_calificacion", 2]},
+            "total_resenas": "$conductores.total_resenas",
+            "porcentaje_respuesta": {"$round": ["$porcentaje_respuesta", 2]},
+            "promedio_zonal": {"$round": ["$zona_encontrada.promedio_zonal", 2]},
+            "debajo_promedio_zonal": {"$cond": [
+                {"$lt": ["$promedio_calificacion", "$zona_encontrada.promedio_zonal"]}, "Si", "No",
+            ]},
+        }},
+        {"$sort": {"zona_origen": 1, "promedio_calificacion": -1}},
+    ]
+    return {"items": list(resenas.aggregate(pipeline))}
+
+
+@app.get("/tableros/conductor/{conductor}")
+def rfa1_indicadores(conductor: int, desde: Optional[date] = None, hasta: Optional[date] = None):
+    d, h = rango(desde, hasta)
+    pipeline = [
+        {"$match": {"documento_conductor": conductor, "fecha_creacion": {"$gte": d, "$lt": h}}},
+        {"$group": {
+            "_id": None,
+            "promedio_general": {"$avg": {"$cond": [{"$in": ["$estado", VISIBLES_CONSULTA]}, "$calificacion", None]}},
+            "total_resenas_recibidas": {"$sum": 1},
+            "total_respuestas": {"$sum": TIENE_RESPUESTA},
+            "resenas_eliminadas": {"$sum": {"$cond": [{"$eq": ["$estado", "eliminada"]}, 1, 0]}},
+        }},
+        {"$project": {
+            "_id": 0,
+            "promedio_general": {"$round": ["$promedio_general", 2]},
+            "total_resenas_recibidas": 1,
+            "porcentaje_respuestas": {"$round": [
+                {"$cond": [
+                    {"$gt": ["$total_resenas_recibidas", 0]},
+                    {"$multiply": [{"$divide": ["$total_respuestas", "$total_resenas_recibidas"]}, 100]},
+                    0,
+                ]},
+                2,
+            ]},
+            "resenas_eliminadas": 1,
+        }},
+    ]
+    items = list(resenas.aggregate(pipeline))
+    if not items:
+        items = [{"promedio_general": None, "total_resenas_recibidas": 0, "porcentaje_respuestas": 0, "resenas_eliminadas": 0}]
+    return {"items": items}
+
+
+@app.get("/tableros/conductor/{conductor}/evolucion")
+def rfa1_evolucion(conductor: int, desde: Optional[date] = None, hasta: Optional[date] = None):
+    d, h = rango(desde, hasta)
+    pipeline = [
+        {"$match": {
+            "documento_conductor": conductor,
+            "fecha_creacion": {"$gte": d, "$lt": h},
+            "estado": {"$in": VISIBLES_CONSULTA},
+        }},
+        {"$group": {
+            "_id": {"$dateToString": {"format": "%Y-%m", "date": "$fecha_creacion", "timezone": "America/Bogota"}},
+            "promedio_calificacion": {"$avg": "$calificacion"},
+            "total_resenas": {"$sum": 1},
+        }},
+        {"$project": {
+            "_id": 0,
+            "mes": "$_id",
+            "promedio_calificacion": {"$round": ["$promedio_calificacion", 2]},
+            "total_resenas": 1,
+        }},
+        {"$sort": {"mes": 1}},
+    ]
+    return {"items": list(resenas.aggregate(pipeline))}
+
+
+@app.get("/tableros/pasajero/{pasajero}")
+def rfa2_tablero(pasajero: int, desde: Optional[date] = None, hasta: Optional[date] = None):
+    d, h = rango(desde, hasta)
+    pipeline = [
+        {"$match": {"documento_pasajero": pasajero, "fecha_creacion": {"$gte": d, "$lt": h}}},
+        {"$group": {
+            "_id": None,
+            "total_resenas_escritas": {"$sum": 1},
+            "promedio_calificacion_otorgada": {"$avg": "$calificacion"},
+            "resenas_con_respuesta": {"$sum": TIENE_RESPUESTA},
+        }},
+        {"$project": {
+            "_id": 0,
+            "tipo": {"$literal": "resenas"},
+            "total_resenas_escritas": 1,
+            "promedio_calificacion_otorgada": 1,
+            "resenas_con_respuesta": 1,
+        }},
+        {"$unionWith": {
+            "coll": "wa_calificaciones",
+            "pipeline": [
+                {"$match": {"documento_pasajero": pasajero, "fecha_creacion": {"$gte": d, "$lt": h}}},
+                {"$group": {
+                    "_id": None,
+                    "promedio_calificacion_recibida": {"$avg": "$puntuacion"},
+                    "total_calificaciones_recibidas": {"$sum": 1},
+                }},
+                {"$project": {
+                    "_id": 0,
+                    "tipo": {"$literal": "calificaciones"},
+                    "promedio_calificacion_recibida": 1,
+                    "total_calificaciones_recibidas": 1,
+                }},
+            ],
+        }},
+        {"$group": {
+            "_id": None,
+            "total_resenas_escritas": {"$max": {"$ifNull": ["$total_resenas_escritas", 0]}},
+            "promedio_calificacion_otorgada": {"$max": "$promedio_calificacion_otorgada"},
+            "resenas_con_respuesta": {"$max": {"$ifNull": ["$resenas_con_respuesta", 0]}},
+            "promedio_calificacion_recibida": {"$max": "$promedio_calificacion_recibida"},
+            "total_calificaciones_recibidas": {"$max": {"$ifNull": ["$total_calificaciones_recibidas", 0]}},
+        }},
+        {"$project": {
+            "_id": 0,
+            "total_resenas_escritas": 1,
+            "promedio_calificacion_otorgada": {"$round": [{"$ifNull": ["$promedio_calificacion_otorgada", 0]}, 2]},
+            "resenas_con_respuesta": 1,
+            "promedio_calificacion_recibida": {"$round": [{"$ifNull": ["$promedio_calificacion_recibida", 0]}, 2]},
+            "total_calificaciones_recibidas": 1,
+        }},
+    ]
+    items = list(resenas.aggregate(pipeline))
+    if not items:
+        items = [{
+            "total_resenas_escritas": 0,
+            "promedio_calificacion_otorgada": 0,
+            "resenas_con_respuesta": 0,
+            "promedio_calificacion_recibida": 0,
+            "total_calificaciones_recibidas": 0,
+        }]
+    return {"items": items}
