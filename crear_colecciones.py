@@ -10,7 +10,6 @@ if "wa_resenas" not in existente:
 if "wa_calificaciones" not in existente:
     db.create_collection("wa_calificaciones")
 
-#Se crean índices para evitar duplicados
 db["wa_resenas"].create_index(
     [("id_viaje", 1), ("documento_pasajero", 1)],
     unique=True
@@ -20,7 +19,6 @@ db["wa_calificaciones"].create_index(
     unique=True
 )
 
-#Se crean índices para mejorar la búsqueda
 db["wa_resenas"].create_index(
     [("documento_conductor", 1), ("estado", 1), ("fecha_creacion", -1)]
 )
@@ -34,7 +32,6 @@ db["wa_calificaciones"].create_index(
     [("documento_pasajero", 1), ("fecha_creacion", -1)]
 )
 
-#Se imprime un mensaje indicando que las colecciones y los índices se han creado correctamente
 print("Colecciones:", db.list_collection_names())
 
 print("Índices de wa_resenas:")    
